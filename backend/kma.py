@@ -7,6 +7,7 @@
 import logging
 import os
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import requests
 from pydantic import BaseModel
@@ -16,6 +17,29 @@ logger = logging.getLogger("myAISky.kma")
 KST = timezone(timedelta(hours=9))
 
 KMA_BASE_URL = "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0"
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+
+
+def _load_dotenv(path: Path) -> None:
+    """프로젝트 루트의 .env를 읽어 환경변수로 등록한다. 이미 설정된 환경변수는 덮어쓰지 않는다.
+
+    형식: KEY=VALUE 한 줄씩. 빈 줄과 # 주석은 무시하고, 값의 양쪽 따옴표는 벗긴다.
+    파일이 없으면 아무 일도 하지 않는다. 값은 로그에 남기지 않는다.
+    """
+    if not path.is_file():
+        return
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        os.environ.setdefault(key.strip(), value)
+
+
+_load_dotenv(ENV_FILE)
 KMA_SERVICE_KEY = os.getenv("KMA_SERVICE_KEY", "")
 
 # 서울 격자 좌표
@@ -68,7 +92,7 @@ def _ultra_forecast_base(now: datetime) -> datetime:
 def _call_kma(endpoint: str, params: dict, timeout: float = 5.0) -> list[dict]:
     """KMA 엔드포인트를 호출하고 응답 items 목록을 반환한다."""
     if not KMA_SERVICE_KEY:
-        raise RuntimeError("KMA_SERVICE_KEY 환경변수가 설정되지 않았습니다.")
+        raise RuntimeError("KMA_SERVICE_KEY가 설정되지 않았습니다 (환경변수 또는 .env).")
 
     query = {"serviceKey": KMA_SERVICE_KEY, "pageNo": 1, "numOfRows": 300, "dataType": "JSON", **params}
     where = f"[{endpoint}] base={params.get('base_date')}/{params.get('base_time')}"

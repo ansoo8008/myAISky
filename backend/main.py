@@ -1,7 +1,7 @@
 """myAISky 백엔드: 대시보드 HTML 제공, 기상청 실측 조회, SQLite 기상 로그 적재.
 
 실행 (프로젝트 루트에서): run.bat  또는  python -m uvicorn backend.main:app --reload
-환경변수: KMA_SERVICE_KEY (공공데이터포털 인증키)
+KMA_SERVICE_KEY (공공데이터포털 인증키)는 환경변수 또는 프로젝트 루트의 .env에서 읽는다. 환경변수가 우선한다.
 """
 
 import logging

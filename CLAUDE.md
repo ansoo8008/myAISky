@@ -25,7 +25,8 @@ Setup:
 ```
 py -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-set KMA_SERVICE_KEY=<Decoding key>    # optional; without it the API returns mock data (set it in the environment, never in files)
+set KMA_SERVICE_KEY=<Decoding key>    # optional; without it the API returns mock data
+copy .env.example .env                 # then put the Decoding key in .env (.env is git-ignored; never commit the key)
 ```
 
 - Dashboard: `http://localhost:8000/`
@@ -53,4 +54,5 @@ Details that are easy to miss:
 - Grid defaults to Seoul 55/127; `DEFAULT_LOCATION` is the label "서울". Changing `nx`/`ny` does not change the label.
 - `weather_logs` has a unique index on `timestamp`. `timestamp` is the observation hour (`observed_at`, "YYYY-MM-DD HH:00"), so repeated calls in the same hour reuse the same row (`INSERT OR IGNORE`).
 - The KMA service key must be the Decoding key. The Encoding key gets double-encoded by `requests` and fails.
+- `KMA_SERVICE_KEY` is read from the environment first, then from the project-root `.env` via `_load_dotenv()` in `backend/kma.py` (no `python-dotenv` dependency). Existing environment variables win over `.env`. `.env.example` is the committed template.
 - Git: `.gitattributes` forces CRLF on text files. `*.db`, `.venv/`, `__pycache__/`, and `.env` are ignored.
