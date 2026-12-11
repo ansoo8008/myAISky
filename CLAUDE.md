@@ -25,11 +25,11 @@ Setup:
 ```
 py -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
-set KMA_API_KEY=<Decoding key>    # optional; without it the API returns mock data
+set KMA_SERVICE_KEY=<Decoding key>    # optional; without it the API returns mock data (set it in the environment, never in files)
 ```
 
 - Dashboard: `http://localhost:8000/`
-- `GET /api/weather` (query `nx`, `ny`, defaults 60/127): current reading, falls back to mock data on failure.
+- `GET /api/weather` (query `nx`, `ny`, defaults 55/127): current reading. Live (KMA) readings are saved to `weather_logs` automatically; mock data is not saved. Falls back to mock data on failure.
 - `POST /api/weather/logs`: fetches a real reading and stores it in SQLite. Returns 503 instead of storing mock data.
 - `GET /api/weather/logs?limit=50`: stored logs, newest first.
 - No test, lint, or build commands are configured. Verify by running the server and calling the endpoints with `curl`.
@@ -48,7 +48,9 @@ Details that are easy to miss:
 - Dashboard JS calls `/api/weather` on load and on "데이터 동기화". It keeps the last 24 temperatures in memory for the trend SVG and builds the report client-side. It does not write to SQLite.
 - Mock responses are never stored. Only `source == "kma"` readings reach the DB.
 - The KMA nowcast is published at :40 each hour, so `_nowcast_base_time()` uses the previous hour before minute 40.
-- The nowcast has no sky-condition field, so `condition` is the precipitation-type label from `PTY_LABELS`.
-- Grid and location are fixed to Seoul Jongno (`DEFAULT_LOCATION`). Changing `nx`/`ny` does not change the label.
+- `status` comes from the precipitation type (`PTY_LABELS`) when it is raining. Otherwise it is the sky state from `getUltraSrtFcst` (`SKY_LABELS`); the nowcast itself has no sky field.
+- The base URL is `https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0`. Endpoints are `getUltraSrtNcst` (nowcast, base :40) and `getUltraSrtFcst` (forecast, base HH30 published :45).
+- Grid defaults to Seoul 55/127; `DEFAULT_LOCATION` is the label "서울". Changing `nx`/`ny` does not change the label.
+- `weather_logs` has a unique index on `timestamp`. `timestamp` is the observation hour (`observed_at`, "YYYY-MM-DD HH:00"), so repeated calls in the same hour reuse the same row (`INSERT OR IGNORE`).
 - The KMA service key must be the Decoding key. The Encoding key gets double-encoded by `requests` and fails.
 - Git: `.gitattributes` forces CRLF on text files. `*.db`, `.venv/`, `__pycache__/`, and `.env` are ignored.

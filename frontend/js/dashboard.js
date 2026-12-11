@@ -15,15 +15,23 @@ function setText(id, value) {
   document.getElementById(id).textContent = value;
 }
 
+const STATUS_ICONS = { '맑음': '☀️', '구름많음': '⛅', '흐림': '☁️', '강수 없음': '🌤️', '비': '🌧️', '빗방울': '🌦️', '비/눈': '🌨️', '눈': '❄️', '눈날림': '🌨️', '빗방울/눈날림': '🌨️' };
+const AUTO_REFRESH_MS = 5 * 60 * 1000;
+
+function statusIcon(status) {
+  return STATUS_ICONS[status] || '🌡️';
+}
+
 function render(d) {
   lastData = d;
   setText('stat-temp', d.temperature_c != null ? d.temperature_c.toFixed(1) : '--');
   document.getElementById('stat-temp').insertAdjacentHTML('beforeend', '<small>°C</small>');
-  setText('stat-status', d.status);
+  setText('stat-status', statusIcon(d.status) + ' ' + d.status);
   setText('stat-humidity', d.humidity_pct != null ? d.humidity_pct + '%' : '--');
   setText('stat-wind', d.wind_speed_ms != null ? d.wind_speed_ms + ' m/s' : '--');
   setText('observed', d.observed_at);
   setText('stat-source', d.source === 'kma' ? '기상청 초단기실황' : '샘플 데이터');
+  setText('log-id', d.saved_log_id != null ? '#' + d.saved_log_id : '미저장');
   if (d.temperature_c != null) {
     trend.push(d.temperature_c);
     if (trend.length > 24) trend.shift();
@@ -58,7 +66,8 @@ async function syncWeather() {
     const d = await res.json();
     render(d);
     const temp = d.temperature_c != null ? d.temperature_c.toFixed(1) + '°C' : '온도 없음';
-    log('수신 완료: ' + temp + ' · ' + d.status + ' (' + d.source + ')', 'OK');
+    const saved = d.saved_log_id != null ? ' · DB #' + d.saved_log_id : '';
+    log('수신 완료: ' + temp + ' · ' + d.status + ' (' + d.source + ')' + saved, 'OK');
     if (d.note) log('참고: ' + d.note, 'WARN');
   } catch (err) {
     log('동기화 실패: ' + err.message, 'ERROR');
@@ -88,7 +97,11 @@ function generateReport() {
   log('리포트 생성 완료', 'OK');
 }
 
-// 초기 로딩 로그 및 1회 자동 동기화
+// 초기 로딩 로그, 1회 동기화, 이후 5분 간격 자동 갱신
 log('myAISky 대시보드 초기화 완료', 'INFO');
 log('AI 에이전트 대기 중 (sandbox)', 'INFO');
 syncWeather();
+setInterval(() => {
+  log('자동 갱신 (5분 주기)', 'SYNC');
+  syncWeather();
+}, AUTO_REFRESH_MS);

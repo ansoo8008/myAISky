@@ -17,7 +17,9 @@ CREATE TABLE IF NOT EXISTS weather_logs (
     temperature REAL,
     condition   TEXT NOT NULL,
     timestamp   TEXT NOT NULL
-)
+);
+-- 관측 시각 단위로 한 건만 저장 (같은 시각 재조회 시 중복 INSERT 방지)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_weather_logs_timestamp ON weather_logs(timestamp);
 """
 
 
@@ -35,18 +37,21 @@ def _connect() -> sqlite3.Connection:
 
 
 def init_db() -> None:
-    """DB 파일과 weather_logs 테이블이 없으면 생성한다."""
+    """DB 파일, weather_logs 테이블, 중복 방지 인덱스가 없으면 생성한다."""
     with closing(_connect()) as conn, conn:
-        conn.execute(SCHEMA)
+        conn.executescript(SCHEMA)
 
 
-def insert_weather_log(temperature: float | None, condition: str, timestamp: str) -> WeatherLog:
+def save_weather_reading(temperature: float | None, condition: str, timestamp: str) -> WeatherLog:
+    """관측 시각(timestamp) 기준으로 한 건을 저장하고, 저장된(또는 기존) 행을 반환한다."""
     with closing(_connect()) as conn, conn:
-        cur = conn.execute(
-            "INSERT INTO weather_logs (temperature, condition, timestamp) VALUES (?, ?, ?)",
+        conn.execute(
+            "INSERT OR IGNORE INTO weather_logs (temperature, condition, timestamp) VALUES (?, ?, ?)",
             (temperature, condition, timestamp),
         )
-        row = conn.execute("SELECT * FROM weather_logs WHERE id = ?", (cur.lastrowid,)).fetchone()
+        row = conn.execute(
+            "SELECT * FROM weather_logs WHERE timestamp = ?", (timestamp,)
+        ).fetchone()
     return WeatherLog(**dict(row))
 
 
