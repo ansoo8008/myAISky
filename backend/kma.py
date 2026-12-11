@@ -49,7 +49,7 @@ class WeatherResponse(BaseModel):
     precipitation_type: int
     status: str  # 날씨 상태: 강수 있으면 강수형태, 없으면 하늘상태
     observed_at: str  # 관측 기준 시각 "YYYY-MM-DD HH:00"
-    source: str  # "kma" (기상청 실황) | "mock" (샘플)
+    source: str  # "kma" (기상청 실황) | "cache" (마지막 실측값 재사용) | "mock" (샘플)
     note: str | None = None
     saved_log_id: int | None = None  # SQLite weather_logs 행 id (저장된 경우)
 
@@ -71,20 +71,42 @@ def _call_kma(endpoint: str, params: dict, timeout: float = 5.0) -> list[dict]:
         raise RuntimeError("KMA_SERVICE_KEY 환경변수가 설정되지 않았습니다.")
 
     query = {"serviceKey": KMA_SERVICE_KEY, "pageNo": 1, "numOfRows": 300, "dataType": "JSON", **params}
+    where = f"[{endpoint}] base={params.get('base_date')}/{params.get('base_time')}"
+    # requests 예외 메시지에는 serviceKey가 들어간 URL이 포함되므로, 로그·note에는 상태코드나 예외 클래스명만 남긴다.
     try:
         resp = requests.get(f"{KMA_BASE_URL}/{endpoint}", params=query, timeout=timeout)
         resp.raise_for_status()
+    except requests.HTTPError as exc:
+        status = exc.response.status_code if exc.response is not None else "unknown"
+        hint = " (인증키 거부: Decoding 키 여부와 활용신청 승인 상태를 확인하세요)" if status in (401, 403) else ""
+        logger.error("KMA API 연결 실패 %s: HTTP %s%s", where, status, hint)
+        raise RuntimeError(f"KMA HTTP {status}{hint}") from None
+    except requests.RequestException as exc:
+        logger.error("KMA API 연결 실패 %s: %s", where, type(exc).__name__)
+        raise RuntimeError(f"KMA 연결 실패({type(exc).__name__})") from None
 
+    try:
         body = resp.json()["response"]
         header = body["header"]
-        if header["resultCode"] != "00":
-            raise RuntimeError(f"KMA API 오류 {header['resultCode']}: {header['resultMsg']}")
-        items = body["body"]["items"]["item"]
-    except Exception as exc:
-        logger.error("KMA API 연결 실패 [%s] base=%s/%s: %s", endpoint, params.get("base_date"), params.get("base_time"), exc)
-        raise
+        result_code = header.get("resultCode")
+        result_msg = header.get("resultMsg")
+    except (ValueError, KeyError, TypeError) as exc:
+        logger.error("KMA 응답 파싱 실패 %s: %s", where, type(exc).__name__)
+        raise RuntimeError(f"KMA 응답 파싱 실패({type(exc).__name__})") from None
 
-    logger.info("KMA API 연결 성공 [%s] base=%s/%s items=%d", endpoint, params.get("base_date"), params.get("base_time"), len(items))
+    if result_code != "00":  # 오류 응답에는 body.items가 없으므로 items 접근 전에 판정한다
+        logger.error("KMA API 오류 %s: %s %s", where, result_code, result_msg)
+        raise RuntimeError(f"KMA API 오류 {result_code}: {result_msg}")
+
+    try:
+        items = body["body"]["items"]["item"]
+    except (KeyError, TypeError) as exc:
+        logger.error("KMA 응답 파싱 실패 %s: %s", where, type(exc).__name__)
+        raise RuntimeError(f"KMA 응답 파싱 실패({type(exc).__name__})") from None
+
+    if isinstance(items, dict):  # 항목이 1건이면 dict로 오는 경우가 있다
+        items = [items]
+    logger.info("KMA API 연결 성공 %s items=%d", where, len(items))
     return items
 
 
@@ -100,6 +122,8 @@ def fetch_kma_nowcast(nx: int = DEFAULT_NX, ny: int = DEFAULT_NY) -> tuple[dict,
             "ny": ny,
         },
     )
+    if not items:
+        raise RuntimeError("KMA 실황 데이터가 비어 있습니다.")
     return {item["category"]: item["obsrValue"] for item in items}, base
 
 
@@ -149,15 +173,45 @@ def _mock_weather(note: str) -> WeatherResponse:
     )
 
 
+# 마지막으로 성공한 실측값 캐시 (격자별). 메모리에만 두며 DB에 저장하지 않는다. mock 데이터는 넣지 않는다.
+_LAST_GOOD: dict[tuple[int, int], tuple[datetime, "WeatherResponse"]] = {}
+CACHE_MAX_AGE = timedelta(hours=3)
+
+
+def _cached_weather(nx: int, ny: int, reason: str) -> WeatherResponse | None:
+    """같은 격자의 마지막 실측값이 유효 기간 안에 있으면 cache 응답으로 돌려준다."""
+    entry = _LAST_GOOD.get((nx, ny))
+    if entry is None:
+        return None
+    cached_at, weather = entry
+    if datetime.now(KST) - cached_at > CACHE_MAX_AGE:
+        return None
+    logger.warning("기상청 실측 조회 실패, 마지막 성공 실측값(관측 %s) 사용: %s", weather.observed_at, reason)
+    return weather.model_copy(
+        update={
+            "source": "cache",
+            "saved_log_id": None,
+            "note": f"실시간 조회 실패({reason}), 마지막 실측값 캐시 사용 (관측 {weather.observed_at})",
+        }
+    )
+
+
 def get_current_weather(nx: int = DEFAULT_NX, ny: int = DEFAULT_NY) -> WeatherResponse:
-    """현재 기온과 날씨 상태를 기상청 API에서 조회한다. 실패 시 샘플 데이터로 폴백한다."""
+    """현재 기온과 날씨 상태를 기상청 API에서 조회한다.
+
+    실패 시 같은 격자의 마지막 실측값(source="cache")을 쓰고, 없으면 샘플 데이터(source="mock")로 폴백한다.
+    """
     try:
         raw, base = fetch_kma_nowcast(nx, ny)
     except Exception as exc:  # 키 미설정, 네트워크 오류, 응답 형식 오류 모두 폴백
-        logger.warning("기상청 실측 조회 실패, 샘플 데이터로 대체: %s", exc)
-        return _mock_weather(note=str(exc))
+        reason = str(exc)
+        cached = _cached_weather(nx, ny, reason)
+        if cached is not None:
+            return cached
+        logger.warning("기상청 실측 조회 실패, 샘플 데이터로 대체: %s", reason)
+        return _mock_weather(note=reason)
 
-    pty = int(float(raw.get("PTY", 0)))
+    pty = int(_to_float(raw.get("PTY")) or 0)
 
     # 하늘상태 조회 실패는 치명적이지 않으므로 강수형태 기준 라벨로 대신한다.
     try:
@@ -166,7 +220,7 @@ def get_current_weather(nx: int = DEFAULT_NX, ny: int = DEFAULT_NY) -> WeatherRe
         logger.warning("하늘상태(SKY) 조회 실패, 강수형태 기준 라벨로 대체: %s", exc)
         sky = None
 
-    return WeatherResponse(
+    weather = WeatherResponse(
         location=DEFAULT_LOCATION,
         temperature_c=_to_float(raw.get("T1H")),
         humidity_pct=_to_float(raw.get("REH")),
@@ -176,3 +230,5 @@ def get_current_weather(nx: int = DEFAULT_NX, ny: int = DEFAULT_NY) -> WeatherRe
         observed_at=base.strftime("%Y-%m-%d %H:00"),
         source="kma",
     )
+    _LAST_GOOD[(nx, ny)] = (datetime.now(KST), weather.model_copy())
+    return weather
