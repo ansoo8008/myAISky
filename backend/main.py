@@ -4,6 +4,7 @@
 환경변수: KMA_SERVICE_KEY (공공데이터포털 인증키)
 """
 
+import logging
 import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,6 +17,9 @@ from backend import database
 from backend.kma import DEFAULT_NX, DEFAULT_NY, WeatherResponse, get_current_weather
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+
+# uvicorn은 자체 로거만 설정하므로, 앱 로그(myAISky.*)가 콘솔에 보이도록 루트 로깅을 켠다.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 @asynccontextmanager

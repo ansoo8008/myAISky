@@ -4,11 +4,14 @@
 - 초단기예보(getUltraSrtFcst): 하늘상태(SKY). 강수가 없을 때 맑음/구름많음/흐림 판단에 사용
 """
 
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 
 import requests
 from pydantic import BaseModel
+
+logger = logging.getLogger("myAISky.kma")
 
 KST = timezone(timedelta(hours=9))
 
@@ -68,14 +71,21 @@ def _call_kma(endpoint: str, params: dict, timeout: float = 5.0) -> list[dict]:
         raise RuntimeError("KMA_SERVICE_KEY 환경변수가 설정되지 않았습니다.")
 
     query = {"serviceKey": KMA_SERVICE_KEY, "pageNo": 1, "numOfRows": 300, "dataType": "JSON", **params}
-    resp = requests.get(f"{KMA_BASE_URL}/{endpoint}", params=query, timeout=timeout)
-    resp.raise_for_status()
+    try:
+        resp = requests.get(f"{KMA_BASE_URL}/{endpoint}", params=query, timeout=timeout)
+        resp.raise_for_status()
 
-    body = resp.json()["response"]
-    header = body["header"]
-    if header["resultCode"] != "00":
-        raise RuntimeError(f"KMA API 오류 {header['resultCode']}: {header['resultMsg']}")
-    return body["body"]["items"]["item"]
+        body = resp.json()["response"]
+        header = body["header"]
+        if header["resultCode"] != "00":
+            raise RuntimeError(f"KMA API 오류 {header['resultCode']}: {header['resultMsg']}")
+        items = body["body"]["items"]["item"]
+    except Exception as exc:
+        logger.error("KMA API 연결 실패 [%s] base=%s/%s: %s", endpoint, params.get("base_date"), params.get("base_time"), exc)
+        raise
+
+    logger.info("KMA API 연결 성공 [%s] base=%s/%s items=%d", endpoint, params.get("base_date"), params.get("base_time"), len(items))
+    return items
 
 
 def fetch_kma_nowcast(nx: int = DEFAULT_NX, ny: int = DEFAULT_NY) -> tuple[dict, datetime]:
@@ -144,6 +154,7 @@ def get_current_weather(nx: int = DEFAULT_NX, ny: int = DEFAULT_NY) -> WeatherRe
     try:
         raw, base = fetch_kma_nowcast(nx, ny)
     except Exception as exc:  # 키 미설정, 네트워크 오류, 응답 형식 오류 모두 폴백
+        logger.warning("기상청 실측 조회 실패, 샘플 데이터로 대체: %s", exc)
         return _mock_weather(note=str(exc))
 
     pty = int(float(raw.get("PTY", 0)))
@@ -151,7 +162,8 @@ def get_current_weather(nx: int = DEFAULT_NX, ny: int = DEFAULT_NY) -> WeatherRe
     # 하늘상태 조회 실패는 치명적이지 않으므로 강수형태 기준 라벨로 대신한다.
     try:
         sky = fetch_kma_sky(nx, ny) if pty == 0 else None
-    except Exception:
+    except Exception as exc:
+        logger.warning("하늘상태(SKY) 조회 실패, 강수형태 기준 라벨로 대체: %s", exc)
         sky = None
 
     return WeatherResponse(

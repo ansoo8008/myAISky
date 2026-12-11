@@ -30,7 +30,7 @@ function render(d) {
   setText('stat-humidity', d.humidity_pct != null ? d.humidity_pct + '%' : '--');
   setText('stat-wind', d.wind_speed_ms != null ? d.wind_speed_ms + ' m/s' : '--');
   setText('observed', d.observed_at);
-  setText('stat-source', d.source === 'kma' ? '기상청 초단기실황' : '샘플 데이터');
+  setText('stat-source', d.source === 'kma' ? 'Korea Meteorological Administration (KMA)' : '샘플 데이터');
   setText('log-id', d.saved_log_id != null ? '#' + d.saved_log_id : '미저장');
   if (d.temperature_c != null) {
     trend.push(d.temperature_c);
@@ -62,13 +62,24 @@ async function syncWeather() {
   log('기상 데이터 동기화 요청 (/api/weather)', 'SYNC');
   try {
     const res = await fetch('/api/weather');
-    if (!res.ok) throw new Error('HTTP ' + res.status);
+    if (!res.ok) {
+      // FastAPI 오류 응답의 detail이 있으면 함께 표시한다 (없으면 본문 무시)
+      let detail = '';
+      try { detail = (await res.json()).detail || ''; } catch (_) { /* 본문이 JSON이 아님 */ }
+      throw new Error('HTTP ' + res.status + (detail ? ' - ' + detail : ''));
+    }
     const d = await res.json();
     render(d);
-    const temp = d.temperature_c != null ? d.temperature_c.toFixed(1) + '°C' : '온도 없음';
-    const saved = d.saved_log_id != null ? ' · DB #' + d.saved_log_id : '';
-    log('수신 완료: ' + temp + ' · ' + d.status + ' (' + d.source + ')' + saved, 'OK');
-    if (d.note) log('참고: ' + d.note, 'WARN');
+    if (d.source === 'kma') {
+      const temp = d.temperature_c != null ? d.temperature_c.toFixed(1) + '°C' : '온도 없음';
+      const saved = d.saved_log_id != null ? ' · DB #' + d.saved_log_id : '';
+      log('동기화 성공: ' + temp + ' · ' + d.status + ' · Korea Meteorological Administration (KMA)' + saved, 'OK');
+      if (d.note) log('참고: ' + d.note, 'WARN');
+    } else {
+      // 백엔드는 기상청 실패 시 샘플(mock)을 200으로 돌려주므로 여기서 실패로 판정한다.
+      log('동기화 실패: 기상청 실측값을 가져오지 못해 샘플 데이터를 표시합니다', 'ERROR');
+      log('오류 메시지: ' + (d.note || '원인 미상'), 'ERROR');
+    }
   } catch (err) {
     log('동기화 실패: ' + err.message, 'ERROR');
   } finally {
@@ -93,7 +104,7 @@ function generateReport() {
     '· 현재 기온: ' + tempText + ' / 상태: ' + d.status + '\n' +
     '· 습도: ' + (d.humidity_pct ?? '--') + '% / 풍속: ' + (d.wind_speed_ms ?? '--') + ' m/s\n' +
     '· ' + trendText + '\n' +
-    '· 데이터 출처: ' + (d.source === 'kma' ? '기상청 초단기실황' : '샘플 데이터'));
+    '· 데이터 출처: ' + (d.source === 'kma' ? 'Korea Meteorological Administration (KMA)' : '샘플 데이터'));
   log('리포트 생성 완료', 'OK');
 }
 
