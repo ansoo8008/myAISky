@@ -4,38 +4,51 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-myAISky is a FastAPI mini backend that serves an HTML dashboard ("AI Weather & Agent Monitoring Dashboard") and a JSON weather endpoint backed by the Korea Meteorological Administration (기상청) ultra-short-term nowcast API. It is currently at stage 1 (backend + base environment). The repo has no README, tests, linter config, or git repository yet.
+myAISky is a FastAPI backend for an "AI Weather & Agent Monitoring Dashboard". It serves the dashboard page, a JSON weather endpoint backed by the Korea Meteorological Administration (기상청) ultra-short-term nowcast API, and a SQLite log store for weather readings. The repo has no README, tests, or linter config.
 
 ## Commands
 
-Windows PowerShell setup and run (from the project root):
+Start the backend (Windows; run from anywhere, the script switches to the project root):
 
-```powershell
+```
+run.bat
+```
+
+`run.bat` needs `.venv` with dependencies installed. Equivalent manual command from the root:
+
+```
+.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Setup:
+
+```
 py -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-$env:KMA_API_KEY = "<Decoding key>"   # optional; without it the API returns mock data
-uvicorn app:app --reload --host 0.0.0.0 --port 8000
+.venv\Scripts\pip install -r requirements.txt
+set KMA_API_KEY=<Decoding key>    # optional; without it the API returns mock data
 ```
 
 - Dashboard: `http://localhost:8000/`
-- API: `http://localhost:8000/api/weather` (optional query params `nx`, `ny` for the KMA grid; defaults 60, 127)
-- No test, lint, or build commands are configured. Verify changes by running the server and hitting the endpoints with `curl`.
+- `GET /api/weather` (query `nx`, `ny`, defaults 60/127): current reading, falls back to mock data on failure.
+- `POST /api/weather/logs`: fetches a real reading and stores it in SQLite. Returns 503 instead of storing mock data.
+- `GET /api/weather/logs?limit=50`: stored logs, newest first.
+- No test, lint, or build commands are configured. Verify by running the server and calling the endpoints with `curl`.
 
 ## Architecture
 
-Everything lives in a single module, `app.py`:
+Layout:
 
-- **Static images**: `images/` is mounted at `/images` via `StaticFiles`. The dashboard CSS references `url('/images/sky.jpg')`, so the path must stay under that prefix.
-- **Dashboard HTML**: `HTML_PAGE` is a plain (non-f) string constant containing the full HTML, CSS, and JS. `GET /` returns it as-is. The JS calls `/api/weather` on load and on the "데이터 동기화" button, keeps the last 24 temperature samples in memory for the trend SVG, and builds the report text client-side. Use `textContent` or the numeric-only SVG strings when touching this code; the API values are not HTML-escaped.
-- **Weather data flow**: `get_current_weather()` → `fetch_kma_nowcast()` (calls the KMA `getUltraSrtNcst` endpoint and returns a `{category: obsrValue}` dict) → builds a `WeatherResponse` pydantic model.
-  - Any failure (missing `KMA_API_KEY`, network error, non-`00` `resultCode`) falls back to `_mock_weather()`, which sets `source="mock"` and puts the error text in `note`. The frontend shows this as a warning in the agent log.
-  - The KMA nowcast is published at :40 each hour, so `_nowcast_base_time()` uses the previous hour before minute 40.
-- **Status mapping**: the nowcast has no sky-condition field, so `status` is derived from the precipitation type (`PTY`) via `PTY_LABELS`.
-- **Config**: the only runtime config is the `KMA_API_KEY` environment variable. The grid location is fixed to Seoul Jongno (`DEFAULT_LOCATION`) unless the caller passes `nx`/`ny`. The `location` label does not change with `nx`/`ny`.
-- **Agent log panel**: placeholder only. It is client-side logging and has no backend counterpart yet.
+- `backend/main.py`: FastAPI app. Defines routes and the `lifespan` hook that calls `database.init_db()`. Also mounts `frontend/` at `/static`.
+- `backend/kma.py`: KMA client. `get_current_weather()` → `fetch_kma_nowcast()` → `WeatherResponse`. Any failure falls back to `_mock_weather()` with `source="mock"` and the error in `note`.
+- `backend/database.py`: SQLite layer. `DB_PATH` is `backend/weather_logs.db`, created on startup. Table `weather_logs(id, temperature, condition, timestamp)`. Every query uses `?` parameter binding.
+- `frontend/`: static dashboard. `index.html` is served by `GET /` as-is. `css/style.css` and `js/dashboard.js` are loaded from `/static/`. Images are in `frontend/images/` and referenced as `/static/images/...`.
 
-## Notes
+Details that are easy to miss:
 
-- The KMA service key must be the Decoding key; the Encoding key gets double-encoded by `requests` and fails.
-- `.venv/`, `__pycache__/`, and `.env` are git-ignored (`.gitignore`).
+- Dashboard JS calls `/api/weather` on load and on "데이터 동기화". It keeps the last 24 temperatures in memory for the trend SVG and builds the report client-side. It does not write to SQLite.
+- Mock responses are never stored. Only `source == "kma"` readings reach the DB.
+- The KMA nowcast is published at :40 each hour, so `_nowcast_base_time()` uses the previous hour before minute 40.
+- The nowcast has no sky-condition field, so `condition` is the precipitation-type label from `PTY_LABELS`.
+- Grid and location are fixed to Seoul Jongno (`DEFAULT_LOCATION`). Changing `nx`/`ny` does not change the label.
+- The KMA service key must be the Decoding key. The Encoding key gets double-encoded by `requests` and fails.
+- Git: `.gitattributes` forces CRLF on text files. `*.db`, `.venv/`, `__pycache__/`, and `.env` are ignored.

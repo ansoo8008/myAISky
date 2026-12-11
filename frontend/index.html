@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>myAISky</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <h1>myAISky</h1>
+      <p class="subtitle">AI Weather &amp; Agent Monitoring Dashboard</p>
+    </div>
+    <span class="badge"><span class="dot"></span>24/7 Sandbox Active</span>
+  </header>
+
+  <section class="stats">
+    <div class="stat"><div class="label">현재 기온</div><div class="value" id="stat-temp">--<small>°C</small></div></div>
+    <div class="stat"><div class="label">현재 상태</div><div class="value" id="stat-status">--</div></div>
+    <div class="stat"><div class="label">습도</div><div class="value" id="stat-humidity">--</div></div>
+    <div class="stat"><div class="label">풍속</div><div class="value" id="stat-wind">--</div></div>
+  </section>
+
+  <section class="main">
+    <div class="card">
+      <h2>실시간 기상 데이터 분석 &amp; 온도 트렌드</h2>
+      <p class="hint">동기화할 때마다 기온을 누적해 추세를 그립니다 (최근 24개 샘플)</p>
+      <svg id="trend" viewBox="0 0 600 180" preserveAspectRatio="none" aria-label="온도 트렌드"></svg>
+      <div class="meta-row">
+        <span>관측 시각: <b id="observed">--</b></span>
+        <span>데이터 출처: <b id="stat-source">--</b></span>
+        <span>위치: <b>서울 종로구</b></span>
+      </div>
+    </div>
+
+    <div class="agent-panel">
+      <h2>AI 에이전트 실시간 로그</h2>
+      <p class="hint">에이전트 동작 및 API 호출 기록</p>
+      <div id="log"></div>
+    </div>
+  </section>
+
+  <section class="control">
+    <h2>Manual Control Panel</h2>
+    <p class="hint">기상 데이터를 수동으로 동기화하고, 현재 데이터로 요약 리포트를 생성합니다.</p>
+    <div class="btn-row">
+      <button id="btn-sync" onclick="syncWeather()">데이터 동기화</button>
+      <button id="btn-report" class="secondary" onclick="generateReport()">리포트 생성</button>
+    </div>
+    <div id="report">아직 생성된 리포트가 없습니다.</div>
+  </section>
+
+  <footer>myAISky · FastAPI backend · /api/weather</footer>
+</div>
+
+<script src="/static/js/dashboard.js"></script>
+</body>
+</html>
